@@ -1,0 +1,17 @@
+global:
+  # 15s keeps dashboards responsive without over-scraping locally.
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: kafka-jmx
+    # JMX exporter exposes both broker + JVM metrics.
+    static_configs:
+      - targets: ["kafka:7071"]
+
+  - job_name: kafka-exporter
+    # Lag/offset metrics are latency-sensitive; slightly tighter scrape.
+    scrape_interval: 10s
+    static_configs:
+      - targets: ["kafka-exporter:9308"]
+

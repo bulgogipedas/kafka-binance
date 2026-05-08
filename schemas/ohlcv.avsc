@@ -1,0 +1,21 @@
+{
+  "type": "record",
+  "name": "OHLCV",
+  "namespace": "kryptick",
+  "fields": [
+    { "name": "symbol", "type": "string" },
+
+    { "name": "window_size", "type": "string", "doc": "Window label, e.g. 1m/5m/15m." },
+    { "name": "window_start", "type": "long", "doc": "Epoch milliseconds, inclusive." },
+    { "name": "window_end", "type": "long", "doc": "Epoch milliseconds, exclusive." },
+
+    { "name": "open", "type": "double" },
+    { "name": "high", "type": "double" },
+    { "name": "low", "type": "double" },
+    { "name": "close", "type": "double" },
+    { "name": "volume", "type": "double" },
+
+    { "name": "trade_count", "type": "long" }
+  ]
+}
+

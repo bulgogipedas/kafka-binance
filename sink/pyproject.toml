@@ -1,0 +1,14 @@
+[project]
+name = "kryptick-sink"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "confluent-kafka>=2.5.0",
+  "clickhouse-driver>=0.2.8",
+  "fastavro>=1.9.0",
+  "requests>=2.32.0",
+]
+
+[project.scripts]
+kryptick-sink = "src.main:main"
+

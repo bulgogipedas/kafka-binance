@@ -1,0 +1,35 @@
+# Prometheus JMX Exporter config for Kafka broker.
+#
+# Non-obvious choice:
+# - We keep rules fairly broad for local dev. In production you'd usually
+#   whitelist only the metrics you need to reduce cardinality and overhead.
+
+lowercaseOutputName: true
+lowercaseOutputLabelNames: true
+
+rules:
+  # Kafka per-topic/per-partition metrics (throughput, request rates, etc.)
+  - pattern: 'kafka.server<type=(.+), name=(.+), topic=(.+), partition=(.+)><>Value'
+    name: kafka_server_$1_$2
+    labels:
+      topic: "$3"
+      partition: "$4"
+
+  - pattern: 'kafka.server<type=(.+), name=(.+), topic=(.+)><>Count'
+    name: kafka_server_$1_$2_total
+    labels:
+      topic: "$3"
+
+  - pattern: 'kafka.server<type=(.+), name=(.+)><>Count'
+    name: kafka_server_$1_$2_total
+
+  - pattern: 'kafka.server<type=(.+), name=(.+)><>Value'
+    name: kafka_server_$1_$2
+
+  # JVM metrics (heap, GC, threads).
+  - pattern: 'java.lang<type=(.+), name=(.+)><>Value'
+    name: jvm_$1_$2
+
+  - pattern: 'java.lang<type=Memory><HeapMemoryUsage>(used|committed|max)'
+    name: jvm_memory_bytes_$1
+

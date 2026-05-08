@@ -1,0 +1,23 @@
+{
+  "type": "record",
+  "name": "RawTrade",
+  "namespace": "kryptick",
+  "fields": [
+    { "name": "symbol", "type": "string" },
+
+    {
+      "name": "price",
+      "type": "string",
+      "doc": "Decimal string. Avro decimal logical type is poorly supported across Python libs."
+    },
+    {
+      "name": "quantity",
+      "type": "string",
+      "doc": "Decimal string."
+    },
+
+    { "name": "trade_time", "type": "long", "doc": "Epoch milliseconds." },
+    { "name": "is_buyer_maker", "type": "boolean" }
+  ]
+}
+

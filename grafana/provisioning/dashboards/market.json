@@ -1,0 +1,117 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Close price (1m OHLCV)",
+      "description": "Scaffold view. If you install a candlestick panel, map open/high/low/close from the same query.",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "PDEE91DDB90597936" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT window_start AS time, close AS close FROM kryptick.ohlcv WHERE symbol = '${symbol}' AND window_size = '1m' AND window_start >= toDateTime64($__from/1000, 3) AND window_start <= toDateTime64($__to/1000, 3) ORDER BY time"
+        }
+      ],
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 0 }
+    },
+    {
+      "type": "timeseries",
+      "title": "Volume (1m OHLCV)",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "PDEE91DDB90597936" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT window_start AS time, volume AS volume FROM kryptick.ohlcv WHERE symbol = '${symbol}' AND window_size = '1m' AND window_start >= toDateTime64($__from/1000, 3) AND window_start <= toDateTime64($__to/1000, 3) ORDER BY time"
+        }
+      ],
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 9 }
+    },
+    {
+      "type": "table",
+      "title": "Volume anomalies (1m)",
+      "description": "Markers source for anomaly overlays. Use this as ground truth when tuning the 3x rolling average logic.",
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "PDEE91DDB90597936" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT detected_at, window_start, volume, rolling_avg, spike_ratio FROM kryptick.volume_anomalies WHERE symbol = '${symbol}' AND window_size = '1m' AND detected_at >= toDateTime64($__from/1000, 3) AND detected_at <= toDateTime64($__to/1000, 3) ORDER BY detected_at DESC LIMIT 100"
+        }
+      ],
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 15 }
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "style": "dark",
+  "tags": [
+    "kryptick",
+    "market"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "selected": false,
+          "text": "BTCUSDT",
+          "value": "BTCUSDT"
+        },
+        "hide": 0,
+        "label": "Symbol",
+        "name": "symbol",
+        "options": [
+          {
+            "selected": true,
+            "text": "BTCUSDT",
+            "value": "BTCUSDT"
+          },
+          {
+            "selected": false,
+            "text": "ETHUSDT",
+            "value": "ETHUSDT"
+          },
+          {
+            "selected": false,
+            "text": "SOLUSDT",
+            "value": "SOLUSDT"
+          }
+        ],
+        "query": "BTCUSDT,ETHUSDT,SOLUSDT",
+        "type": "custom"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "kryptick — Market (v3)",
+  "version": 1,
+  "weekStart": ""
+}
+

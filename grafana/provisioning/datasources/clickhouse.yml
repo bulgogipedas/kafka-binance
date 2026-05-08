@@ -1,0 +1,18 @@
+apiVersion: 1
+
+# Requires a ClickHouse datasource plugin in Grafana.
+# We'll install `grafana-clickhouse-datasource` via GF_INSTALL_PLUGINS in compose.
+datasources:
+  - name: ClickHouse
+    type: grafana-clickhouse-datasource
+    access: proxy
+    jsonData:
+      host: clickhouse
+      port: 8123
+      protocol: http
+      username: default
+      defaultDatabase: kryptick
+      # Non-obvious: enable "usePOST" if you hit URL length limits with big queries.
+      usePOST: true
+    editable: false
+

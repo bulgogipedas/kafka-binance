@@ -1,0 +1,246 @@
+name: kryptick
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      - zookeeper
+    ports:
+      # Broker
+      - "9092:9092"
+      # JMX exporter HTTP endpoint (Prometheus scrape)
+      - "7071:7071"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: "zookeeper:2181"
+
+      # Non-obvious: two listeners (internal for containers, external for host tools).
+      KAFKA_LISTENERS: "PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+
+      # JMX for Kafka (required for JMX exporter Java agent).
+      # Non-obvious: this is NOT Prometheus; it's the JVM's JMX port.
+      KAFKA_JMX_PORT: 9999
+      KAFKA_JMX_HOSTNAME: kafka
+
+      # Attach the Prometheus JMX exporter as a Java agent on the broker process.
+      # - 7071 is the HTTP scrape port (Prometheus hits this).
+      # - kafka/jmx-exporter/kafka-broker.yml defines which MBeans become metrics.
+      KAFKA_OPTS: "-javaagent:/opt/jmx/jmx_prometheus_javaagent.jar=7071:/opt/jmx/kafka-broker.yml"
+    volumes:
+      # Explicit file mounts avoid occasional directory mount flakiness on Podman macOS.
+      - ./kafka/jmx-exporter/jmx_prometheus_javaagent.jar:/opt/jmx/jmx_prometheus_javaagent.jar:ro
+      - ./kafka/jmx-exporter/kafka-broker.yml:/opt/jmx/kafka-broker.yml:ro
+    healthcheck:
+      # Non-obvious: KAFKA_OPTS includes the JMX javaagent; unset it for CLI tools
+      # to avoid "Address already in use" when they start a separate JVM.
+      test: ["CMD", "bash", "-lc", "env -u KAFKA_OPTS kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.6.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8081:8081"
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: "http://0.0.0.0:8081"
+      # Non-obvious: Schema Registry connects to the INTERNAL listener.
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: "PLAINTEXT://kafka:29092"
+
+  topic-init:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+    volumes:
+      - ./scripts/create-topics.sh:/scripts/create-topics.sh:ro
+    # Non-obvious: bind mount is read-only; don't chmod inside container.
+    entrypoint: ["/bin/bash", "-lc", "bash /scripts/create-topics.sh"]
+    restart: "no"
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "9308:9308"
+    command:
+      # Non-obvious: point kafka_exporter at INTERNAL listener.
+      - "--kafka.server=kafka:29092"
+      - "--web.listen-address=:9308"
+      # Non-obvious: keep defaults; some versions reject string/int verbosity values.
+
+  prometheus:
+    image: prom/prometheus:v2.55.0
+    depends_on:
+      - kafka
+      - kafka-exporter
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.10
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    # Podman macOS bind mounts can cause ClickHouse init scripts to fail with
+    # "resource deadlock avoided". We initialize schema via `clickhouse-init`.
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+
+  clickhouse-init:
+    image: clickhouse/clickhouse-server:24.10
+    depends_on:
+      - clickhouse
+    entrypoint:
+      - /bin/bash
+      - -lc
+      - |
+        set -euo pipefail
+        # Wait for ClickHouse TCP interface (9000) to accept connections.
+        for i in $(seq 1 60); do
+          if clickhouse-client --host clickhouse --query "SELECT 1" >/dev/null 2>&1; then
+            break
+          fi
+          sleep 1
+        done
+        clickhouse-client --host clickhouse --query "CREATE DATABASE IF NOT EXISTS kryptick"
+        clickhouse-client --host clickhouse --multiquery --query "
+        CREATE TABLE IF NOT EXISTS kryptick.raw_trades
+        (
+          symbol LowCardinality(String),
+          trade_time DateTime64(3, 'UTC'),
+          price Float64,
+          quantity Float64,
+          is_buyer_maker UInt8
+        )
+        ENGINE = MergeTree
+        PARTITION BY toYYYYMM(trade_time)
+        ORDER BY (symbol, trade_time);
+
+        CREATE TABLE IF NOT EXISTS kryptick.ohlcv
+        (
+          symbol LowCardinality(String),
+          window_size LowCardinality(String),
+          window_start DateTime64(3, 'UTC'),
+          window_end DateTime64(3, 'UTC'),
+          open Float64,
+          high Float64,
+          low Float64,
+          close Float64,
+          volume Float64,
+          trade_count UInt64
+        )
+        ENGINE = MergeTree
+        PARTITION BY toYYYYMM(window_start)
+        ORDER BY (symbol, window_size, window_start);
+
+        CREATE TABLE IF NOT EXISTS kryptick.volume_anomalies
+        (
+          symbol LowCardinality(String),
+          window_size LowCardinality(String),
+          window_start DateTime64(3, 'UTC'),
+          window_end DateTime64(3, 'UTC'),
+          volume Float64,
+          rolling_avg Float64,
+          spike_ratio Float64,
+          detected_at DateTime64(3, 'UTC')
+        )
+        ENGINE = MergeTree
+        PARTITION BY toYYYYMM(detected_at)
+        ORDER BY (symbol, detected_at);
+        "
+    restart: "no"
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    depends_on:
+      - prometheus
+      - clickhouse
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      # Install ClickHouse datasource plugin at container start.
+      GF_INSTALL_PLUGINS: grafana-clickhouse-datasource
+    volumes:
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      # Podman on macOS can hit "resource deadlock avoided" with directory mounts.
+      # Mount files explicitly to avoid directory-level file watcher deadlocks.
+      - ./grafana/provisioning/dashboards/dashboard.yml:/etc/grafana/provisioning/dashboards/dashboard.yml:ro
+      - ./grafana/provisioning/dashboards/market.json:/var/lib/grafana/dashboards/market.json:ro
+      - ./grafana/provisioning/dashboards/pipeline-health.json:/var/lib/grafana/dashboards/pipeline-health.json:ro
+
+  producer:
+    build:
+      context: ./producer
+    depends_on:
+      schema-registry:
+        condition: service_started
+      topic-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+      SCHEMA_REGISTRY_URL: "http://schema-registry:8081"
+      PAIRS: "BTCUSDT,ETHUSDT,SOLUSDT"
+    volumes:
+      - ./schemas:/app/schemas:ro
+
+  processor:
+    build:
+      context: ./processor
+    depends_on:
+      topic-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+      SCHEMA_REGISTRY_URL: "http://schema-registry:8081"
+      PAIRS: "BTCUSDT,ETHUSDT,SOLUSDT"
+    volumes:
+      - ./schemas:/app/schemas:ro
+    command: ["python", "-m", "src.main"]
+
+  sink:
+    build:
+      context: ./sink
+    depends_on:
+      clickhouse:
+        condition: service_started
+      topic-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+      SCHEMA_REGISTRY_URL: "http://schema-registry:8081"
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 9000
+      CLICKHOUSE_DB: kryptick
+    command: ["python", "-m", "src.main"]
+
+
